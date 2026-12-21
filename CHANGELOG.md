@@ -5,6 +5,24 @@ All notable changes to memwarden. Dates are release dates; the format loosely fo
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-21
+
+### Added
+- `memwarden footprint --json` reports daemon resident memory and uptime, plus the sizes of the
+  local SQLite database and its sidecars. It reads file metadata, not memory records, and adds
+  no background sampling. The result is a point-in-time snapshot, not a historical average.
+
+### Fixed
+- The prompt hook now bounds how long it waits on stdin and how much input it keeps before
+  optional capture. A slow daemon or incomplete input no longer needs to stall prompt
+  submission. The hook preserves each client's allow response and does not replay capture on
+  HTTP redirects.
+
+### Documentation
+- The setup guide distinguishes configured hooks from demonstrated recall, documents Codex
+  hook trust and the manual MCP fallback, and clarifies that the store stays local but
+  context recalled by an agent may be sent to its model provider.
+
 ## 0.2.1 - 2026-11-04
 
 From nine days of 0.2.0 on the same machine.

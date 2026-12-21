@@ -8,6 +8,7 @@
 // port, repository, and worktree lives below one temporary sandbox.
 
 import assert from "node:assert/strict";
+import { runPromptHookContract } from "./prompt-hook-cli-contract.mjs";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -733,6 +734,11 @@ async function main() {
     return basename(tarball);
   });
 
+  await journey("prompt hook deadlines and one-shot capture", async () => {
+    const cases = await runPromptHookContract(cliEntry, makeEnv(paths.brainA), paths.repo);
+    return cases.map(({ label, ms }) => `${label}: ${ms}ms`).join("; ");
+  });
+
   await journey("up + status + auth + permissions", async () => {
     // #79 is a launchd/POSIX contract. Keep Windows on the exact known-green
     // v0.1.0 packed flow: do not seed or require the new rotation generation.
@@ -758,6 +764,23 @@ async function main() {
     await api("/stats", { auth: false, expected: 401 });
     await api("/stats", { secret: "wrong-packed-secret", expected: 401 });
     await api("/stats", { expected: 200 });
+    await api("/footprint", { auth: false, expected: 401 });
+    const sample = parseJson(
+      (await runCli(["footprint", "--json"])).stdout,
+      "memwarden footprint --json",
+    );
+    assert.deepEqual(Object.keys(sample).sort(), ["daemon", "sampledAt", "schemaVersion", "sqlite"]);
+    assert.equal(sample.schemaVersion, 1);
+    assert(Number.isInteger(sample.daemon.rssBytes) && sample.daemon.rssBytes > 0);
+    assert(Number.isInteger(sample.daemon.uptimeSeconds) && sample.daemon.uptimeSeconds >= 0);
+    assert(Number.isFinite(Date.parse(sample.sampledAt)));
+    assert(sample.sqlite, "a local SQLite store should be measurable");
+    for (const bytes of [sample.sqlite.mainBytes, sample.sqlite.walBytes, sample.sqlite.shmBytes]) {
+      assert(Number.isInteger(bytes) && bytes >= 0);
+    }
+    assert.equal(sample.sqlite.totalBytes, sample.sqlite.mainBytes + sample.sqlite.walBytes + sample.sqlite.shmBytes);
+    assert(!JSON.stringify(sample).includes(paths.brainA));
+
     await assertPermissions();
 
     if (verifySecureFileLog) {

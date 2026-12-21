@@ -143,3 +143,22 @@ When the install has a secret (`memwarden up` generates one), the proxy requires
 too: set your tool's API key to the secret (`cat ~/.memwarden/secret`). The proxy strips it before
 forwarding, so it never reaches the upstream. Without this, any local process could spend your
 upstream key and poison capture.
+
+### Sample the local daemon's footprint
+
+Run `memwarden footprint --json` to collect a dated, read-only sample without
+listing memories or walking the data directory. The authenticated
+`GET /memwarden/footprint` response contains no file paths or stored content:
+
+- `daemon.rssBytes` is resident memory for the current Node process, including
+  memory resident from its native libraries, not private or total system memory.
+  It excludes other processes. `daemon.uptimeSeconds` resets on restart.
+- `sqlite` reports logical sizes for the database, WAL and SHM files. This is
+  not total installation size or allocated disk blocks. Missing sidecars are
+  zero; a remote, in-memory or unavailable database is `null`. Custom file
+  URLs with an authority, query, or percent-encoding are not sampled.
+- `sampledAt` is UTC. These are point-in-time samples, not historical peaks or
+  continuous coverage. The command does not persist samples or send telemetry.
+
+Use `memwarden status` for tool and memory counts, or `memwarden doctor` for
+the health of saved memories.

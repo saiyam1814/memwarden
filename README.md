@@ -42,9 +42,11 @@ memwarden up
 `memwarden up` is the whole setup. It:
 
 - starts a **self-healing daemon** - one brain at `~/.memwarden`, registered as a launchd / systemd service
-- installs **on-device embeddings** (all-MiniLM-L6-v2) so recall is semantic from day one - nothing leaves the machine
+- installs **on-device embeddings** (all-MiniLM-L6-v2) for semantic recall. The memory store and index stay local. When a coding tool sends recalled context to its model, that context may go to the tool’s model provider.
 - writes the **MCP server + native hooks** into every installed tool, in each tool's own config, without clobbering anything
-- ends by printing `memwarden status` so you can see it's flowing
+- ends by printing `memwarden status` to distinguish configured tools from tools that have reached the daemon
+
+**Check the handoff.** Make a small edit in one tool, then open a fresh session in the same repo with another. In Codex, review and trust the MemWarden hooks in `/hooks` first. A live status tells you that the daemon received an event; look for the recalled edit to confirm automatic recall. If the tool supports MCP but not automatic injection, call `memory_resume` explicitly.
 
 `memwarden down --all` reverses everything it wrote; `--data` deletes the brain. Prefer to try before you install? `npx memwarden audit <store>` needs no daemon and no setup. macOS launchd and POSIX detached daemon logs are owner-only (`0600`) and checked every minute: each oversized current log is reduced in place while at most one 1 MiB tail is retained as `daemon.log.1`; systemd continues to use journald's own rotation. Windows retains its v0.1.0 detached logging lifecycle, so these POSIX mode and launchd-style rotation guarantees do not apply there.
 
@@ -177,6 +179,7 @@ verifiable-erasure model - is in **[docs/architecture.md](docs/architecture.md)*
 | --- | --- |
 | `memwarden up` / `down` | wire every tool + daemon / reverse it |
 | `memwarden status` | daemon, backend, and per-tool detected/configured/live |
+| `memwarden footprint --json` | low-overhead daemon RSS/uptime and local SQLite file sizes |
 | `memwarden doctor .` | trust audit of this project (`--fix-stale`, `--erase`) |
 | `memwarden audit <store>` | audit a foreign store (claude-mem, CLAUDE.md, Mem0) - no daemon |
 | `memwarden adopt <store>` | seed a foreign store into the brain (labeled `sourced`, never `verified`) |
