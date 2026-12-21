@@ -138,6 +138,17 @@ export class StoreLibsql implements StateStore {
    */
   private verifyGeneration = 0;
 
+  /** Internal daemon footprint sampling; not sent over HTTP. */
+  localFilePath(): string | null {
+    const path = this.dbPath;
+    // For nonstandard URIs libSQL may decode or pre-process the path. Don't
+    // risk measuring an unrelated file by treating the raw URI as one.
+    if (path === null || path === ":memory:" || path.startsWith("//") || /[%?#]/.test(path)) {
+      return null;
+    }
+    return path;
+  }
+
   constructor(options: StoreLibsqlOptions) {
     // For a local `file:` URL, ensure the parent directory exists first.
     // libSQL/SQLite does NOT create missing directories and fails with

@@ -27,6 +27,7 @@ import { StateKV } from "../state/kv.js";
 import { KV } from "../state/schema.js";
 import { OplogChainBrokenError } from "../state/store.js";
 import { metrics } from "../observability/metrics.js";
+import { sampleFootprint } from "../observability/footprint.js";
 import { exportBundle, importBundle, isBrainBundle } from "../bundle/bundle.js";
 import {
   CANON_EXPORT_MAX_PAGE,
@@ -96,6 +97,8 @@ export interface HostHeartbeat {
  * the shutdown route cannot accidentally terminate their host process. */
 export interface ApiLifecycle {
   dataDir: string;
+  /** Backing SQLite file for metadata-only footprint sampling, if local. */
+  dbPath?: string | null;
   requestShutdown(): void;
   /** Which OS supervisor launched this daemon; null = unsupervised. */
   supervisor?: "launchd" | "systemd" | null;
@@ -796,6 +799,28 @@ export function registerApiTriggers(
       middleware_function_ids: ["middleware::api-auth"],
     },
   });
+
+  // Do not sample the library server's host process. And unlike /stats,
+  // this route must not construct a StateKV or walk the data directory.
+  if (lifecycle) {
+    sdk.registerFunction(
+      "api::footprint",
+      async (): Promise<Response> => ({
+        status_code: 200,
+        headers: { "cache-control": "no-store" },
+        body: await sampleFootprint(lifecycle.dbPath ?? null),
+      }),
+    );
+    sdk.registerTrigger({
+      type: "http",
+      function_id: "api::footprint",
+      config: {
+        api_path: "/memwarden/footprint",
+        http_method: "GET",
+        middleware_function_ids: ["middleware::api-auth"],
+      },
+    });
+  }
 
   // --- GET /memwarden/stats ---------------------------------------
   // Live self-custody dashboard: memory counts, the active embedding

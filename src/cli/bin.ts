@@ -52,6 +52,8 @@ import {
   handlePrompt,
   handleSessionEnd,
   readStdin,
+  readPromptStdin,
+  promptPassthrough,
   isHookHost,
   type HookHost,
 } from "./hook.js";
@@ -263,7 +265,12 @@ async function hook(rest: string[]): Promise<void> {
   if (hostArg && !isHookHost(hostArg)) {
     console.error(`[memwarden] unknown hook host '${hostArg}' — using claude-code dialect`);
   }
-  const raw = await readStdin();
+  const raw = event === "prompt" ? await readPromptStdin() : await readStdin();
+  if (raw === null) {
+    const allow = promptPassthrough(host);
+    if (allow) process.stdout.write(allow);
+    return;
+  }
   const secret = getSecret();
   const deps = {
     baseUrl: DAEMON_URL,
@@ -1447,7 +1454,7 @@ async function up(rest: string[]): Promise<void> {
     );
   }
   console.log(
-    `    ${hookHosts.some((h) => h.id === "codex") ? "3" : "2"}. Work once, then re-check the live column: memwarden status`,
+    `    ${hookHosts.some((h) => h.id === "codex") ? "3" : "2"}. Make a small edit, then look for it in a fresh session in the same repo.`,
   );
   console.log(
     `    ${hookHosts.some((h) => h.id === "codex") ? "4" : "3"}. Audit this project's brain: memwarden doctor .`,
@@ -1460,9 +1467,9 @@ async function up(rest: string[]): Promise<void> {
     }
   }
   console.log(
-    `\n  Done. Capture and recall are mechanical wherever hooks were written.\n` +
-      `  Type /recall in any tool to force it. When the firewall refuses something,\n` +
-      `  \`memwarden why <id>\` explains why.\n`,
+    `\n  Setup written. A live entry in memwarden status means an event reached the daemon,\n` +
+      `  not that automatic recall succeeded. For manual MCP recall, use memory_resume.\n` +
+      `  \`memwarden why <id>\` explains a recall decision.\n`,
   );
 }
 
@@ -2590,12 +2597,45 @@ async function status(rest: string[]): Promise<void> {
   );
 }
 
+async function footprint(rest: string[]): Promise<void> {
+  const res = await fetch(`${DAEMON_URL}/memwarden/footprint`, {
+    headers: authHeaders(),
+    redirect: "error",
+    signal: AbortSignal.timeout(2500),
+  });
+  if (res.status === 404) throw new Error("footprint is unavailable on this daemon");
+  if (!res.ok) throw new Error(`footprint failed: HTTP ${res.status}`);
+  const { schemaVersion, sampledAt, daemon, sqlite } = (await res.json()) as
+    import("../observability/footprint.js").FootprintSnapshot;
+  if (schemaVersion !== 1) throw new Error("unsupported footprint format");
+  if (rest.includes("--json")) {
+    // Only expose the documented aggregate fields, including for a manually
+    // configured daemon URL.
+    console.log(JSON.stringify({
+      schemaVersion,
+      sampledAt,
+      daemon: { rssBytes: daemon.rssBytes, uptimeSeconds: daemon.uptimeSeconds },
+      sqlite: sqlite ? {
+        mainBytes: sqlite.mainBytes,
+        walBytes: sqlite.walBytes,
+        shmBytes: sqlite.shmBytes,
+        totalBytes: sqlite.totalBytes,
+      } : null,
+    }));
+    return;
+  }
+  const mib = (bytes: number): string => (bytes / 1024 ** 2).toFixed(1);
+  console.log(`Daemon: ${mib(daemon.rssBytes)} MiB RSS · ${daemon.uptimeSeconds}s uptime`);
+  console.log(sqlite ? `SQLite: ${mib(sqlite.totalBytes)} MiB (DB, WAL, SHM)` : "SQLite: unavailable");
+}
+
 function printUsage(): void {
   console.log(
     "usage:\n" +
       "  memwarden up [--all] [--agents-md] [--lexical-only] [--url URL] [--secret S]\n" +
       "                                                    # start daemon + wire every installed tool (--lexical-only skips local embeddings)\n" +
       "  memwarden down [--all] [--data]                 # stop service; --all unwires every tool + hooks, --data deletes the brain\n" +
+      "  memwarden footprint [--json]                    # daemon RSS and SQLite file sizes; no store scan\n" +
       "  memwarden status [--json]                       # daemon, semantic, vector backend, per-tool detected/mcp/hooks/live\n" +
       "  memwarden connect [claude-code|cursor|cline|windsurf] [--with-hooks] [--url URL] [--secret S]\n" +
       "  memwarden doctor [path] [--all-projects] [--fix-stale] [--erase]\n" +
@@ -2641,6 +2681,8 @@ async function main(): Promise<void> {
       return down(rest);
     case "status":
       return status(rest);
+    case "footprint":
+      return footprint(rest);
     case "connect":
       return connect(rest);
     case "hook":

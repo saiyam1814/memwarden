@@ -488,8 +488,9 @@ export async function handlePrompt(raw: string, deps: HookDeps): Promise<string>
     if (!prompt) return allow;
     const doFetch = deps.fetchFn ?? fetch;
     const now = deps.now ? deps.now() : new Date().toISOString();
-    await doFetch(`${deps.baseUrl}/memwarden/observe`, {
+    const res = await doFetch(`${deps.baseUrl}/memwarden/observe`, {
       method: "POST",
+      redirect: "error", // never replay a capture on a redirect
       headers: headers(deps),
       signal: AbortSignal.timeout(timeoutMs("prompt", deps)),
       body: JSON.stringify({
@@ -502,6 +503,9 @@ export async function handlePrompt(raw: string, deps: HookDeps): Promise<string>
         data: { prompt: prompt.slice(0, MAX_PROMPT_POST_CHARS) },
       }),
     });
+    // This hook only needs the status. Do not keep its process alive
+    // receiving an unused response body.
+    void res.body?.cancel().catch(() => {});
   } catch {
     // swallow — prompt capture is best-effort, the turn always proceeds
   }
@@ -640,5 +644,57 @@ export function readStdin(): Promise<string> {
     process.stdin.on("end", () => resolve(buf));
     // If nothing is piped, don't hang forever.
     if (process.stdin.isTTY) resolve("");
+  });
+}
+
+/**
+ * Prompt capture is optional, even when the host never closes its input.
+ * Bound both the time and memory spent before the existing HTTP deadline.
+ */
+const PROMPT_STDIN_TIMEOUT_MS = 350;
+const PROMPT_STDIN_MAX_BYTES = 1024 * 1024;
+
+export function readPromptStdin(): Promise<string | null> {
+  const input = process.stdin;
+  if (input.isTTY || input.readableEnded || input.destroyed) {
+    return Promise.resolve(null);
+  }
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let bytes = 0;
+    let oversized = false;
+
+    const settle = (raw: string | null, closeInput = false): void => {
+      clearTimeout(timer);
+      input.off("data", onData);
+      input.off("end", onEnd);
+      input.off("error", onError);
+      input.off("close", onClose);
+      // A paused, still-open pipe can keep this one-shot CLI alive.
+      if (closeInput) input.destroy();
+      resolve(raw);
+    };
+
+    const onData = (chunk: Buffer): void => {
+      if (oversized) return;
+      bytes += chunk.length;
+      if (bytes > PROMPT_STDIN_MAX_BYTES) {
+        // Drain without buffering to avoid breaking a normal writer's pipe.
+        oversized = true;
+        chunks.length = 0;
+        return;
+      }
+      chunks.push(chunk);
+    };
+    const onEnd = (): void =>
+      settle(oversized ? null : Buffer.concat(chunks, bytes).toString("utf8"));
+    const onError = (): void => settle(null, true);
+    const onClose = (): void => settle(null);
+    const timer = setTimeout(() => settle(null, true), PROMPT_STDIN_TIMEOUT_MS);
+
+    input.on("data", onData);
+    input.once("end", onEnd);
+    input.once("error", onError);
+    input.once("close", onClose);
   });
 }

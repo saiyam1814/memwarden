@@ -251,6 +251,7 @@ async function main(): Promise<void> {
   let requestShutdown = (): void => undefined;
   const registered = await registerFunctions(sdk, {
     dataDir: getDataDir(),
+    dbPath: store.localFilePath(),
     requestShutdown: () => requestShutdown(),
     supervisor,
   });
